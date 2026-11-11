@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SiftCore
 
@@ -91,6 +92,32 @@ import Testing
     @Test func toolchainDataBelongsToTheToolchain() {
         let apps = InstalledApps(commands: ["swift"])
         #expect(LeftoverMatcher.isOwned("org.swift.swiftpm", by: apps))
+    }
+
+    @Test func homeFoldersOfRemovedAppsAreLeftovers() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        for folder in [".vscode", ".kiro/skills", ".gemini/antigravity", ".gemini/antigravity-ide", ".cursor"] {
+            try FileManager.default.createDirectory(atPath: home + "/" + folder, withIntermediateDirectories: true)
+        }
+        // Gemini CLI is installed and Cursor is, but Antigravity, VS Code and Kiro are gone.
+        let apps = InstalledApps(bundleIDs: ["com.todesktop.230313mzl4w4u92"], commands: ["gemini"])
+        let found = AppLeftoverScanner.homeLeftovers(home: home, apps: apps)
+        #expect(found.map(\.name) == ["VS Code", "Kiro", "Antigravity"])
+        #expect(found.last?.paths.count == 2)
+        // With nothing installed, Gemini's folder is reported once, not again for what's inside it.
+        let none = AppLeftoverScanner.homeLeftovers(home: home, apps: InstalledApps())
+        #expect(none.map(\.name) == ["VS Code", "Cursor", "Kiro", "Gemini CLI"])
+    }
+
+    @Test func systemCommandsDoNotClaimAppsStartingWithTheirName() {
+        let apps = InstalledApps(commands: ["what", "file", "find", "calendar", "shar", "open", "java"])
+        for entry in ["group.net.whatsapp.WhatsApp.shared", "net.whatsapp.WhatsApp", "com.microsoft.OneDrive.FileProvider",
+                      "com.microsoft.OneDrive.FinderSync", "com.microsoft.Outlook.CalendarWidget", "com.microsoft.SharePoint-mac",
+                      "com.culturedcode.ThingsMac.ShareExtension"] {
+            #expect(!LeftoverMatcher.isOwned(entry, by: apps), "\(entry) should be a leftover")
+        }
+        #expect(LeftoverMatcher.isOwned("net.java.openjdk.cmd", by: apps))
     }
 
     @Test func bundleIDsWithAnyCountryDomainAreGroupedByVendor() {

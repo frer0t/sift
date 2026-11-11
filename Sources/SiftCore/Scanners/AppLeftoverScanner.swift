@@ -191,9 +191,10 @@ public enum LeftoverMatcher {
             if apps.bundleIDs.contains(k) { return true }
             if apps.bundleIDs.contains(where: { k.hasPrefix($0 + ".") || $0.hasPrefix(k + ".") }) { return true }
             if let vendor = vendor(of: k), apps.vendors.contains(vendor) { return true }
-            // Toolchains keep data under their own name, e.g. `org.swift.swiftpm` for `swift`.
+            // Toolchains keep data under their own name, e.g. `org.swift.swiftpm` for `swift`. Whole words
+            // only: as prefixes, `/usr/bin/what`, `file` and `shar` would claim WhatsApp and OneDrive.
             let words = k.split(separator: ".").dropFirst().map { normalize(String($0)) }
-            if words.contains(where: { word in apps.commands.contains { $0.count >= 4 && word.hasPrefix($0) } }) { return true }
+            if words.contains(where: { $0.count >= 4 && apps.commands.contains($0) }) { return true }
             // An app installed outside the usual folders still owns its data.
             let parts = entry.split(separator: ".").map(String.init)
             let start = parts.count > 1 && isTeamID(parts[0]) ? 1 : 0
@@ -229,6 +230,40 @@ public struct AppLeftoverScanner: Scanner {
 
     public init() {}
 
+    /// Folders apps and CLIs create in the home folder. Their names can't be traced to a bundle ID,
+    /// so each lists its owners: the folder is a leftover when none of them is installed.
+    static let homeFolders: [(path: String, name: String, bundleIDs: [String], commands: [String])] = [
+        (".vscode", "VS Code", ["com.microsoft.VSCode"], ["code"]),
+        (".cursor", "Cursor", ["com.todesktop.230313mzl4w4u92"], ["cursor"]),
+        (".codeium/windsurf", "Windsurf", ["com.exafunction.windsurf"], ["windsurf"]),
+        (".kiro", "Kiro", ["dev.kiro.desktop"], ["kiro"]),
+        // Antigravity keeps its data inside Gemini CLI's folder, and its settings there too.
+        (".gemini", "Gemini CLI", ["com.google.antigravity"], ["gemini"]),
+        (".gemini/antigravity", "Antigravity", ["com.google.antigravity"], ["agy", "antigravity"]),
+        (".gemini/antigravity-ide", "Antigravity", ["com.google.antigravity"], ["agy", "antigravity"]),
+    ]
+
+    /// Home-folder leftovers by app name, skipping folders inside one already reported.
+    static func homeLeftovers(home: String, apps: InstalledApps) -> [(name: String, paths: [String])] {
+        var found: [(name: String, paths: [String])] = []
+        var reported: [String] = []
+        for folder in homeFolders {
+            let path = home + "/" + folder.path
+            guard FileManager.default.fileExists(atPath: path),
+                  !reported.contains(where: { path.hasPrefix($0 + "/") }) else { continue }
+            let owned = folder.bundleIDs.contains { apps.bundleIDs.contains($0.lowercased()) || apps.isRegistered($0) }
+                || folder.commands.contains { apps.commands.contains(LeftoverMatcher.normalize($0)) }
+            guard !owned else { continue }
+            reported.append(path)
+            if let index = found.firstIndex(where: { $0.name == folder.name }) {
+                found[index].paths.append(path)
+            } else {
+                found.append((folder.name, [path]))
+            }
+        }
+        return found
+    }
+
     /// Library folders where apps keep data. Package-manager caches are left to `PackageCacheScanner`.
     static let locations = [
         "Application Support", "Containers", "Group Containers", "Caches", "Preferences",
@@ -259,8 +294,21 @@ public struct AppLeftoverScanner: Scanner {
             }
         }
 
-        let allPaths = groups.values.flatMap { $0 }
+        let home = Self.homeLeftovers(home: context.home, apps: apps)
+        let allPaths = groups.values.flatMap { $0 } + home.flatMap(\.paths)
         let sizes = await DiskUsage.bytes(of: allPaths)
+        for (name, paths) in home {
+            output.findings.append(Finding(
+                category: category,
+                title: name,
+                detail: "\(name) isn't installed. Found in your home folder; it may hold settings or sign-in tokens.",
+                paths: paths,
+                bytes: paths.reduce(Int64(0)) { $0 + (sizes[$1] ?? 0) },
+                safety: .review,
+                command: nil,
+                modified: paths.compactMap(DiskUsage.modified).max()
+            ))
+        }
         for (group, paths) in groups {
             let bytes = paths.reduce(Int64(0)) { $0 + (sizes[$1] ?? 0) }
             guard bytes >= minimumBytes else { continue }

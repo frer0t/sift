@@ -24,7 +24,7 @@ public enum FindingCategory: String, CaseIterable, Codable, Sendable, Identifiab
         switch self {
         case .projectClutter: "Installed packages and build output inside your projects. Rebuilt by an install or build."
         case .packageCaches: "Shared caches kept by package managers and Xcode. They refill on their own."
-        case .appLeftovers: "Settings and data left in Library by apps that are no longer installed."
+        case .appLeftovers: "Settings and data left in Library and your home folder by apps that are no longer installed."
         case .toolchain: "Old versions, duplicate runtimes and PATH entries that point nowhere."
         case .downloads: "Disk images, installers and videos sitting in Downloads."
         }
@@ -56,6 +56,7 @@ public enum FindingCategory: String, CaseIterable, Codable, Sendable, Identifiab
         ]
         case .appLeftovers: [
             "Application Support, Containers, Caches and Preferences",
+            "Dot-folders in your home folder from editors and AI tools",
             "Every folder matched against the apps installed on this Mac",
             "macOS's own folders are never counted",
         ]
